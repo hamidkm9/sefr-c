@@ -1,0 +1,42 @@
+# SPDX-FileCopyrightText: Copyright (c) 2026 Hamidreza Keshavarz
+# SPDX-License-Identifier: MIT
+
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  host:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        cc: [gcc, clang]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests, sanitizers and the example
+        run: CC=${{ matrix.cc }} tests/run_tests.sh
+
+  cortex-m:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install the Arm GCC
+        run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi
+      - name: Build for Cortex-M0+, M4F and M7
+        run: |
+          WARN="-std=c99 -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wdouble-promotion -Werror"
+          arm-none-eabi-gcc $WARN -Os -mthumb -mcpu=cortex-m0plus -Iinclude -c src/sefr.c -o m0plus.o
+          arm-none-eabi-gcc $WARN -Os -mthumb -mcpu=cortex-m4 -mfpu=fpv4-sp-d16 -mfloat-abi=hard -Iinclude -c src/sefr.c -o m4.o
+          arm-none-eabi-gcc $WARN -Os -mthumb -mcpu=cortex-m7 -mfpu=fpv5-sp-d16 -mfloat-abi=hard -Iinclude -c src/sefr.c -o m7.o
+          arm-none-eabi-size m0plus.o m4.o m7.o
+      - name: No double-precision arithmetic on single-precision FPUs
+        run: |
+          if arm-none-eabi-nm -u m4.o m7.o | grep __aeabi_d; then
+            echo "sefr.c calls double-precision helpers"
+            exit 1
+          fi
