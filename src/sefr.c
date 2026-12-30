@@ -89,6 +89,29 @@ static int is_finite(const float *value)
     return (bits & 0x7f800000u) != 0x7f800000u;
 }
 
+static int all_finite(const float *values, size_t count)
+{
+    size_t i;
+    for (i = 0; i < count; i++) {
+        if (!is_finite(&values[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Compensated (Kahan) summation, so long sessions do not drift. The volatile
+ * steps keep -ffast-math from simplifying the compensation to zero, which it
+ * does otherwise. */
+static void add_compensated(sefr_word_t *sum, sefr_word_t *comp, float value)
+{
+    const float add = value - comp->f;
+    volatile float total = sum->f + add;
+    volatile float grown = total - sum->f;
+    comp->f = grown - add;
+    sum->f = total;
+}
+
 int sefr_learn(sefr_t *model, const float *features, uint16_t label)
 {
     size_t f;
@@ -98,24 +121,13 @@ int sefr_learn(sefr_t *model, const float *features, uint16_t label)
         return SEFR_ERR_ARG;
     }
     n = model->n_features;
-    for (f = 0; f < n; f++) {
-        if (!is_finite(&features[f])) {
-            return SEFR_ERR_ARG;
-        }
+    if (!all_finite(features, n)) {
+        return SEFR_ERR_ARG;
     }
     base = (size_t)label * n;
     for (f = 0; f < n; f++) {
         const float value = features[f];
-        sefr_word_t *sum = &sums(model)[base + f];
-        sefr_word_t *comp = &lost(model)[base + f];
-        /* Compensated (Kahan) summation, so long sessions do not drift. The
-         * volatile steps keep -ffast-math from simplifying the compensation
-         * to zero, which it does otherwise. */
-        const float add = value - comp->f;
-        volatile float total = sum->f + add;
-        volatile float grown = total - sum->f;
-        comp->f = grown - add;
-        sum->f = total;
+        add_compensated(&sums(model)[base + f], &lost(model)[base + f], value);
         if (value < mins(model)[f].f) {
             mins(model)[f].f = value;
         }
@@ -295,7 +307,8 @@ int sefr_refine(sefr_t *model, const float *features, uint16_t label)
     size_t i;
     size_t j;
     sefr_word_t *residual;
-    if (model == NULL || features == NULL || label >= model->n_classes) {
+    if (model == NULL || features == NULL || label >= model->n_classes ||
+        !all_finite(features, model->n_features)) {
         return SEFR_ERR_ARG;
     }
     if (!model->refining) {
@@ -427,6 +440,59 @@ int sefr_end_refine(sefr_t *model)
     for (c = 0; c < k; c++) {
         biases(model)[c].f = new_bias[c].f;
     }
+    return SEFR_OK;
+}
+
+int sefr_merge(sefr_t *model, const sefr_t *other)
+{
+    size_t n;
+    size_t c;
+    size_t f;
+    if (model == NULL || other == NULL || model == other ||
+        other->n_features != model->n_features || other->n_classes > model->n_classes) {
+        return SEFR_ERR_ARG;
+    }
+    n = model->n_features;
+    for (c = 0; c < other->n_classes; c++) {
+        for (f = 0; f < n; f++) {
+            add_compensated(&sums(model)[c * n + f], &lost(model)[c * n + f],
+                            class_sum(other, c * n + f));
+        }
+        counts(model)[c].u += counts(other)[c].u;
+    }
+    for (f = 0; f < n; f++) {
+        if (mins(other)[f].f < mins(model)[f].f) {
+            mins(model)[f].f = mins(other)[f].f;
+        }
+        if (maxs(other)[f].f > maxs(model)[f].f) {
+            maxs(model)[f].f = maxs(other)[f].f;
+        }
+    }
+    model->refining = 0u;
+    return SEFR_OK;
+}
+
+int sefr_merge_refine(sefr_t *model, const sefr_t *other)
+{
+    size_t k;
+    size_t i;
+    if (model == NULL || other == NULL || model == other ||
+        other->n_features != model->n_features || other->n_classes != model->n_classes) {
+        return SEFR_ERR_ARG;
+    }
+    if (!model->refining || !other->refining) {
+        return SEFR_ERR_STATE;
+    }
+    k = model->n_classes;
+    /* The class score means come from the trained model, so two copies of the
+     * same model have exactly the same ones. */
+    if (memcmp(lda_means(model), lda_means(other), k * k * sizeof(sefr_word_t)) != 0) {
+        return SEFR_ERR_STATE;
+    }
+    for (i = 0; i < k * k; i++) {
+        scatter(model)[i].f += scatter(other)[i].f;
+    }
+    model->lda_count += other->lda_count;
     return SEFR_OK;
 }
 
@@ -575,6 +641,21 @@ size_t sefr_save(const sefr_t *model, uint8_t *out, size_t size)
     p = put_floats(p, biases(model), k);
     put_u16(p, checksum(out, needed - 2u));
     return needed;
+}
+
+int sefr_saved_shape(const uint8_t *data, size_t size, uint16_t *n_features, uint16_t *n_classes)
+{
+    if (data == NULL || n_features == NULL || n_classes == NULL) {
+        return SEFR_ERR_ARG;
+    }
+    if (size < SEFR_HEADER_SIZE || data[0] != SEFR_MAGIC_0 || data[1] != SEFR_MAGIC_1 ||
+        data[2] != SEFR_MAGIC_2 || data[3] != SEFR_MAGIC_3 || data[4] != SEFR_FORMAT ||
+        get_u16(data + 6) < 1u || get_u16(data + 8) < 2u) {
+        return SEFR_ERR_DATA;
+    }
+    *n_features = (uint16_t)get_u16(data + 6);
+    *n_classes = (uint16_t)get_u16(data + 8);
+    return SEFR_OK;
 }
 
 int sefr_load(sefr_t *model, const uint8_t *data, size_t size)

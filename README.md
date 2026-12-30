@@ -44,6 +44,9 @@ cc -Iinclude src/sefr.c examples/basic.c -lm -o basic && ./basic
 | `sefr_set_model(&m, weights, biases)` | Uses weights (`n_classes` rows of `n_features`) and biases trained elsewhere. |
 | `sefr_save(&m, out, size)` | Writes everything the model knows in `SEFR_SAVED_SIZE(n, k)` bytes, ready for flash. |
 | `sefr_load(&m, data, size)` | Restores a saved model, which then keeps learning where it left off. Rejects damaged data or another size. |
+| `sefr_saved_shape(data, size, &n, &k)` | Reads the number of features and classes of saved data, to set up storage before loading it. |
+| `sefr_merge(&m, &other)` | Adds what another model learned, as if `m` had learned the same readings: models from several devices, threads or days combine exactly. Train afterwards. |
+| `sefr_merge_refine(&m, &other)` | Combines two second passes run over different readings from copies of the same model. |
 | `sefr_weight`, `sefr_bias`, `sefr_count`, `sefr_samples`, `sefr_is_trained` | Read the model. |
 | `sefr_reset(&m)` | Forgets everything. |
 

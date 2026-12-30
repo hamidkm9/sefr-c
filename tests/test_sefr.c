@@ -437,6 +437,144 @@ static void test_long_sessions_do_not_drift(void)
     CHECK(fabs((double)saved_sum(data, 1, 2, 0) / 2000000.0 - 0.1) < 1e-6);
 }
 
+/* Three models, each learning every third row, merged into one, give the model
+ * that learned all rows. */
+static void test_merge(void)
+{
+    dataset_t d = load_csv("iris", 4);
+    sefr_t straight = new_model(4, 3);
+    sefr_t parts[3];
+    sefr_t merged = new_model(4, 3);
+    sefr_t two_classes = new_model(4, 2);
+    sefr_t other_size = new_model(3, 3);
+    size_t i;
+    size_t c;
+    size_t f;
+    size_t same = 0;
+    float worst = 0.0f;
+    for (i = 0; i < 3; i++) {
+        parts[i] = new_model(4, 3);
+    }
+    for (i = 0; i < d.rows; i++) {
+        sefr_learn(&straight, &d.x[i * 4], d.y[i]);
+        sefr_learn(&parts[i % 3], &d.x[i * 4], d.y[i]);
+    }
+    for (i = 0; i < 3; i++) {
+        CHECK(sefr_merge(&merged, &parts[i]) == SEFR_OK);
+    }
+    CHECK(sefr_samples(&merged) == d.rows);
+    CHECK(sefr_train(&straight) == SEFR_OK);
+    CHECK(sefr_train(&merged) == SEFR_OK);
+    for (c = 0; c < 3; c++) {
+        for (f = 0; f < 4; f++) {
+            float a = sefr_weight(&merged, (uint16_t)c, (uint16_t)f);
+            float b = sefr_weight(&straight, (uint16_t)c, (uint16_t)f);
+            worst = fmaxf(worst, fabsf(a - b) / fmaxf(fabsf(b), 1e-3f));
+        }
+    }
+    for (i = 0; i < d.rows; i++) {
+        same += sefr_predict(&merged, &d.x[i * 4]) == sefr_predict(&straight, &d.x[i * 4]);
+    }
+    CHECK(worst < 1e-5f);
+    CHECK(same == d.rows);
+
+    /* A model with fewer classes merges into one with more; not the other way. */
+    for (i = 0; i < d.rows; i++) {
+        if (d.y[i] < 2) {
+            sefr_learn(&two_classes, &d.x[i * 4], d.y[i]);
+        }
+    }
+    CHECK(sefr_merge(&parts[0], &two_classes) == SEFR_OK);
+    CHECK(sefr_merge(&two_classes, &parts[1]) == SEFR_ERR_ARG);
+    CHECK(sefr_merge(&merged, &other_size) == SEFR_ERR_ARG);
+    CHECK(sefr_merge(&merged, &merged) == SEFR_ERR_ARG);
+    free_model(&straight);
+    free_model(&merged);
+    free_model(&two_classes);
+    free_model(&other_size);
+    for (i = 0; i < 3; i++) {
+        free_model(&parts[i]);
+    }
+    free(d.x);
+    free(d.y);
+}
+
+/* Two copies of a trained model refining on the even and on the odd rows, then
+ * merged, give the same model as one second pass over all rows. */
+static void test_merge_refine(void)
+{
+    dataset_t d = load_csv("iris", 4);
+    sefr_t straight = new_model(4, 3);
+    sefr_t even = new_model(4, 3);
+    sefr_t odd = new_model(4, 3);
+    sefr_t different = new_model(4, 3);
+    uint8_t data[SEFR_SAVED_SIZE(4, 3)];
+    size_t i;
+    size_t same = 0;
+    fit(&straight, &d, 0);
+    sefr_save(&straight, data, sizeof data);
+    sefr_load(&even, data, sizeof data);
+    sefr_load(&odd, data, sizeof data);
+    CHECK(sefr_merge_refine(&even, &odd) == SEFR_ERR_STATE);
+    CHECK(sefr_begin_refine(&straight) == SEFR_OK);
+    CHECK(sefr_begin_refine(&even) == SEFR_OK);
+    CHECK(sefr_begin_refine(&odd) == SEFR_OK);
+    for (i = 0; i < d.rows; i++) {
+        sefr_refine(&straight, &d.x[i * 4], d.y[i]);
+        sefr_refine(i % 2 == 0 ? &even : &odd, &d.x[i * 4], d.y[i]);
+    }
+    /* A model trained on other rows is not a copy. */
+    for (i = 0; i < d.rows; i += 2) {
+        sefr_learn(&different, &d.x[i * 4], d.y[i]);
+    }
+    sefr_train(&different);
+    sefr_begin_refine(&different);
+    CHECK(sefr_merge_refine(&even, &different) == SEFR_ERR_STATE);
+    CHECK(sefr_merge_refine(&even, &odd) == SEFR_OK);
+    CHECK(sefr_end_refine(&even) == SEFR_OK);
+    CHECK(sefr_end_refine(&straight) == SEFR_OK);
+    for (i = 0; i < d.rows; i++) {
+        same += sefr_predict(&even, &d.x[i * 4]) == sefr_predict(&straight, &d.x[i * 4]);
+    }
+    CHECK(same == d.rows);
+    CHECK(hits(&even, &d) == 147u);
+    free_model(&straight);
+    free_model(&even);
+    free_model(&odd);
+    free_model(&different);
+    free(d.x);
+    free(d.y);
+}
+
+static void test_saved_shape(void)
+{
+    sefr_word_t storage[SEFR_WORDS(13, 4)];
+    sefr_t model;
+    uint8_t data[SEFR_SAVED_SIZE(13, 4)];
+    uint16_t n = 0;
+    uint16_t k = 0;
+    sefr_init(&model, 13, 4, storage, SEFR_WORDS(13, 4));
+    sefr_save(&model, data, sizeof data);
+    CHECK(sefr_saved_shape(data, sizeof data, &n, &k) == SEFR_OK);
+    CHECK(n == 13 && k == 4);
+    CHECK(sefr_saved_shape(data, 9, &n, &k) == SEFR_ERR_DATA);
+    data[0] = 'X';
+    CHECK(sefr_saved_shape(data, sizeof data, &n, &k) == SEFR_ERR_DATA);
+}
+
+static void test_refine_rejects_bad_values(void)
+{
+    dataset_t d = load_csv("iris", 4);
+    sefr_t model = new_model(4, 3);
+    float bad[4] = {1.0f, 2.0f, NAN, 4.0f};
+    fit(&model, &d, 0);
+    CHECK(sefr_begin_refine(&model) == SEFR_OK);
+    CHECK(sefr_refine(&model, bad, 0) == SEFR_ERR_ARG);
+    free_model(&model);
+    free(d.x);
+    free(d.y);
+}
+
 int main(void)
 {
     test_reference();
@@ -448,6 +586,10 @@ int main(void)
     test_restored_model_keeps_learning();
     test_set_model();
     test_long_sessions_do_not_drift();
+    test_merge();
+    test_merge_refine();
+    test_saved_shape();
+    test_refine_rejects_bad_values();
     printf("%d checks, %d failed\n", checks, failures);
     return failures == 0 ? 0 : 1;
 }

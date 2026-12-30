@@ -102,11 +102,31 @@ int sefr_scores(const sefr_t *model, const float *features, float *scores);
  * The optional second pass. After sefr_train(), call sefr_begin_refine(), pass
  * every training example to sefr_refine() again, then call sefr_end_refine().
  * sefr_begin_refine() returns SEFR_ERR_STATE unless the model is trained and
- * every class has examples.
+ * every class has examples. sefr_refine() rejects NaN and infinite values with
+ * SEFR_ERR_ARG, like sefr_learn().
  */
 int sefr_begin_refine(sefr_t *model);
 int sefr_refine(sefr_t *model, const float *features, uint16_t label);
 int sefr_end_refine(sefr_t *model);
+
+/*
+ * Add what another model has learned (its readings per class and the range of
+ * each feature), as if this model had learned the same readings. This combines
+ * models learned in parallel, on several devices or on different days. Both need
+ * the same number of features. Class c of the other model is class c of this
+ * one, so the other may have fewer classes but not more. Call sefr_train()
+ * afterwards. Returns SEFR_OK or SEFR_ERR_ARG.
+ */
+int sefr_merge(sefr_t *model, const sefr_t *other);
+
+/*
+ * Combine two second passes over different readings, for example run in
+ * parallel. Both models must be copies of the same trained model, between
+ * sefr_begin_refine() and sefr_end_refine(). Returns SEFR_OK, SEFR_ERR_ARG for
+ * models of another size, or SEFR_ERR_STATE if either is not refining or they
+ * started from different models.
+ */
+int sefr_merge_refine(sefr_t *model, const sefr_t *other);
 
 /*
  * Use a model trained elsewhere, for example on a computer: n_classes rows of
@@ -134,6 +154,13 @@ size_t sefr_save(const sefr_t *model, uint8_t *out, size_t size);
  * damaged, or has another size; the model is unchanged then.
  */
 int sefr_load(sefr_t *model, const uint8_t *data, size_t size);
+
+/*
+ * Read the number of features and classes of a saved model without loading it,
+ * for example to set up storage of the right size first. Returns SEFR_OK, or
+ * SEFR_ERR_DATA if the data does not start like a saved model.
+ */
+int sefr_saved_shape(const uint8_t *data, size_t size, uint16_t *n_features, uint16_t *n_classes);
 
 #ifdef __cplusplus
 }
