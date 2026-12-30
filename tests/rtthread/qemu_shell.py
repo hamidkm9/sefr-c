@@ -24,7 +24,7 @@ SESSION = [
             "16.500 C, 47.000 % is cool",
             "21.000 C, 48.000 % is comfortable",
             "27.000 C, 72.000 % is stuffy",
-            "The model takes 208 bytes of RAM and saves in 100 bytes",
+            "The model takes 220 bytes of RAM and saves in 100 bytes",
         ],
         None,
     ),
@@ -42,7 +42,7 @@ SESSION = [
     ("sefr predict 1.2 2 3", ["class 0 (scores"], [0.044, -0.820, -0.243]),
     ("sefr predict 10.5 20 30", ["class 1 (scores"], [-0.398, 0.557, -2.069]),
     ("sefr predict -4.5 -5 -7", ["class 2 (scores"], [0.228, -1.428, 0.570]),
-    ("sefr info", ["class 2: 2 readings", "trained; 252 bytes of RAM, saves in 132 bytes"], None),
+    ("sefr info", ["class 2: 2 readings", "trained; 264 bytes of RAM, saves in 132 bytes"], None),
     # "SEFR", format 1, trained, 3 features, 3 classes
     ("sefr save", ["534546520101030003000200000002000000020000000000"], None),
     ("sefr reset", ["forgot everything"], None),

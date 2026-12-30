@@ -437,6 +437,54 @@ static void test_long_sessions_do_not_drift(void)
     CHECK(fabs((double)saved_sum(data, 1, 2, 0) / 2000000.0 - 0.1) < 1e-6);
 }
 
+/* A second pass over the Iris rows repeated 40,000 times (6 million rows) gives
+ * the model of one pass over them. With plain float sums the scatter stops
+ * growing long before the end. */
+static void test_long_second_pass(void)
+{
+    dataset_t d = load_csv("iris", 4);
+    sefr_t once = new_model(4, 3);
+    sefr_t many = new_model(4, 3);
+    uint8_t data[SEFR_SAVED_SIZE(4, 3)];
+    float largest = 0.0f;
+    float worst = 0.0f;
+    size_t i;
+    long round;
+    uint16_t c;
+    uint16_t f;
+    fit(&once, &d, 0);
+    sefr_save(&once, data, sizeof data);
+    sefr_load(&many, data, sizeof data);
+    CHECK(sefr_begin_refine(&once) == SEFR_OK);
+    CHECK(sefr_begin_refine(&many) == SEFR_OK);
+    for (i = 0; i < d.rows; i++) {
+        sefr_refine(&once, &d.x[i * 4], d.y[i]);
+    }
+    for (round = 0; round < 40000L; round++) {
+        for (i = 0; i < d.rows; i++) {
+            sefr_refine(&many, &d.x[i * 4], d.y[i]);
+        }
+    }
+    CHECK(sefr_end_refine(&once) == SEFR_OK);
+    CHECK(sefr_end_refine(&many) == SEFR_OK);
+    for (c = 0; c < 3; c++) {
+        for (f = 0; f < 4; f++) {
+            float a = sefr_weight(&once, c, f);
+            float b = sefr_weight(&many, c, f);
+            largest = fabsf(a) > largest ? fabsf(a) : largest;
+            worst = fabsf(a - b) > worst ? fabsf(a - b) : worst;
+        }
+    }
+    printf("second pass over 6,000,000 rows: weights within %.1e of one pass\n",
+           (double)(worst / largest));
+    CHECK(worst <= 1e-4f * largest);
+    CHECK(hits(&many, &d) == 147u);
+    free_model(&once);
+    free_model(&many);
+    free(d.x);
+    free(d.y);
+}
+
 /* Three models, each learning every third row, merged into one, give the model
  * that learned all rows. */
 static void test_merge(void)
@@ -588,6 +636,7 @@ int main(void)
     test_long_sessions_do_not_drift();
     test_merge();
     test_merge_refine();
+    test_long_second_pass();
     test_saved_shape();
     test_refine_rejects_bad_values();
     printf("%d checks, %d failed\n", checks, failures);

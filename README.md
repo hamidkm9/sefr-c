@@ -54,11 +54,11 @@ Errors are negative numbers (`SEFR_ERR_ARG`, `SEFR_ERR_STATE`, `SEFR_ERR_DATA`, 
 
 ## Memory and code size
 
-A model takes `4 × (3·k·n + 2·n + 2·k² + 4·k)` bytes of RAM for `n` features and `k` classes: 296 bytes for 4 features and 3 classes, and about 9 KB for 64 features and 10 classes. A saved model is smaller, `12 + 4·k + 4·(2·n + 2·k·n + k)` bytes, because it leaves out the scratch space of the second pass.
+A model takes `4 × (3·k·n + 2·n + 2·k² + 5·k)` bytes of RAM for `n` features and `k` classes: 308 bytes for 4 features and 3 classes, and about 9 KB for 64 features and 10 classes. A saved model is smaller, `12 + 4·k + 4·(2·n + 2·k·n + k)` bytes, because it leaves out the scratch space of the second pass.
 
 `sefr.c` compiles to about 4 to 5 KB of code with `-Os`: 4.2 KB on an ESP32-S3, 4.6 KB on RISC-V with a hardware FPU, 5.0 KB on a Cortex-M4F. The arithmetic is single precision throughout, so chips with a single-precision FPU never fall back to software doubles.
 
-The sums use compensated (Kahan) addition, which costs one more float per class and feature. Plain float sums drift in long sessions: after two million readings of 0.1, a plain sum gives a mean of 0.0985 and the compensated one 0.1000000. Some boards build with `-ffast-math`, which normally optimises the compensation away and lets the compiler drop NaN checks, so `sefr.c` is written to keep both under it, and the tests run once with the library built that way.
+The sums use compensated (Kahan) addition, which costs one more float per class and feature. Plain float sums drift in long sessions: after two million readings of 0.1, a plain sum gives a mean of 0.0985 and the compensated one 0.1000000. The second pass adds up its k × k scatter the same way, which costs k more floats; with plain sums, a second pass over a few million rows can fail on data where it should not. Some boards build with `-ffast-math`, which normally optimises the compensation away and lets the compiler drop NaN checks, so `sefr.c` is written to keep both under it, and the tests run once with the library built that way.
 
 ## RT-Thread
 
@@ -69,7 +69,7 @@ msh />sefr demo
 16.500 C, 47.000 % is cool
 21.000 C, 48.000 % is comfortable
 27.000 C, 72.000 % is stuffy
-The model takes 208 bytes of RAM and saves in 100 bytes
+The model takes 220 bytes of RAM and saves in 100 bytes
 msh />sefr learn 0 1.5 2 3
 class 0 has 1 readings
 msh />sefr learn 1 10 20 30

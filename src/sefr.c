@@ -21,7 +21,9 @@
  * Storage layout, in words, for n features and k classes:
  * sums (k*n), compensation of the sums (k*n), weights (k*n), minimum (n),
  * maximum (n), counts (k), biases (k), class score means (k*k), scatter (k*k),
- * scratch (2*k).
+ * compensation of the scatter diagonal (k), scratch (2*k). The scatter sums sit
+ * in its lower triangle and the compensation of those below the diagonal in its
+ * upper triangle.
  */
 static size_t kn(const sefr_t *m) { return (size_t)m->n_classes * m->n_features; }
 static sefr_word_t *sums(const sefr_t *m) { return m->storage; }
@@ -36,9 +38,16 @@ static sefr_word_t *scatter(const sefr_t *m)
 {
     return lda_means(m) + (size_t)m->n_classes * m->n_classes;
 }
-static sefr_word_t *scratch(const sefr_t *m)
+static sefr_word_t *scatter_lost_diagonal(const sefr_t *m)
 {
     return scatter(m) + (size_t)m->n_classes * m->n_classes;
+}
+static sefr_word_t *scratch(const sefr_t *m) { return scatter_lost_diagonal(m) + m->n_classes; }
+
+/* The compensation of scatter entry (i, j), for j <= i. */
+static sefr_word_t *scatter_lost(const sefr_t *m, size_t i, size_t j)
+{
+    return i == j ? scatter_lost_diagonal(m) + i : scatter(m) + j * m->n_classes + i;
 }
 
 /* The sum of one class and feature, with its compensation folded in. */
@@ -293,8 +302,8 @@ int sefr_begin_refine(sefr_t *model)
             lda_means(model)[c * k + h].f = score;
         }
     }
-    for (c = 0; c < k * k; c++) {
-        scatter(model)[c].f = 0.0f;
+    for (c = 0; c < k * k + k; c++) {
+        scatter(model)[c].f = 0.0f; /* and the compensation of the diagonal */
     }
     model->lda_count = 0u;
     model->refining = 1u;
@@ -321,7 +330,8 @@ int sefr_refine(sefr_t *model, const float *features, uint16_t label)
     }
     for (i = 0; i < k; i++) {
         for (j = 0; j <= i; j++) {
-            scatter(model)[i * k + j].f += residual[i].f * residual[j].f;
+            add_compensated(&scatter(model)[i * k + j], scatter_lost(model, i, j),
+                            residual[i].f * residual[j].f);
         }
     }
     model->lda_count += 1u;
@@ -380,7 +390,7 @@ int sefr_end_refine(sefr_t *model)
     s = scatter(model);
     for (i = 0; i < k; i++) {
         for (j = 0; j <= i; j++) {
-            s[i * k + j].f /= (float)model->lda_count;
+            s[i * k + j].f = (s[i * k + j].f - scatter_lost(model, i, j)->f) / (float)model->lda_count;
         }
         trace += s[i * k + i].f;
     }
@@ -489,8 +499,12 @@ int sefr_merge_refine(sefr_t *model, const sefr_t *other)
     if (memcmp(lda_means(model), lda_means(other), k * k * sizeof(sefr_word_t)) != 0) {
         return SEFR_ERR_STATE;
     }
-    for (i = 0; i < k * k; i++) {
-        scatter(model)[i].f += scatter(other)[i].f;
+    for (i = 0; i < k; i++) {
+        size_t j;
+        for (j = 0; j <= i; j++) {
+            add_compensated(&scatter(model)[i * k + j], scatter_lost(model, i, j),
+                            scatter(other)[i * k + j].f - scatter_lost(other, i, j)->f);
+        }
     }
     model->lda_count += other->lda_count;
     return SEFR_OK;

@@ -44,7 +44,7 @@ typedef union {
 
 /* Words of storage a model with n features and k classes needs. */
 #define SEFR_WORDS(n, k) \
-    (3u * (size_t)(k) * (size_t)(n) + 2u * (size_t)(n) + 2u * (size_t)(k) * (size_t)(k) + 4u * (size_t)(k))
+    (3u * (size_t)(k) * (size_t)(n) + 2u * (size_t)(n) + 2u * (size_t)(k) * (size_t)(k) + 5u * (size_t)(k))
 
 /* Bytes sefr_save() writes for a model with n features and k classes. */
 #define SEFR_SAVED_SIZE(n, k) \
