@@ -30,6 +30,11 @@
 #define N_FEATURES SEFR_EXAMPLE_FEATURES
 #define N_CLASSES SEFR_EXAMPLE_CLASSES
 
+/* "sefr learn <class>" plus one word per feature must fit in one msh command. */
+#if defined(FINSH_ARG_MAX) && (N_FEATURES + 3 > FINSH_ARG_MAX)
+#error "The SEFR msh example needs SEFR_EXAMPLE_FEATURES + 3 <= FINSH_ARG_MAX; lower one or raise the other in menuconfig"
+#endif
+
 static sefr_word_t storage[SEFR_WORDS(N_FEATURES, N_CLASSES)];
 static sefr_t model;
 static int ready = 0;

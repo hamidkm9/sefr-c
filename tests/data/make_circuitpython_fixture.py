@@ -13,12 +13,12 @@ import pathlib
 import sys
 
 HERE = pathlib.Path(__file__).parent
-sys.path.insert(0, sys.argv[1])
-
-from sefr import SEFR  # noqa: E402
 
 
 def main():
+    sys.path.insert(0, sys.argv[1])
+    from sefr import SEFR
+
     rows = []
     for line in (HERE / "iris.csv").read_text(encoding="utf-8").split():
         values = line.split(",")

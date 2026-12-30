@@ -7,10 +7,7 @@
 
 #include <float.h>
 #include <math.h>
-
-#if defined(__FAST_MATH__)
-#warning "sefr.c: -ffast-math can remove the compensated summation; build this file without it"
-#endif
+#include <string.h>
 
 #define SEFR_MAGIC_0 'S'
 #define SEFR_MAGIC_1 'E'
@@ -83,6 +80,15 @@ void sefr_reset(sefr_t *model)
     model->lda_count = 0u;
 }
 
+/* Reads the bits from memory, so it still works when -ffast-math lets the
+ * compiler assume that no float is NaN or infinite. */
+static int is_finite(const float *value)
+{
+    uint32_t bits;
+    memcpy(&bits, value, sizeof bits);
+    return (bits & 0x7f800000u) != 0x7f800000u;
+}
+
 int sefr_learn(sefr_t *model, const float *features, uint16_t label)
 {
     size_t f;
@@ -93,7 +99,7 @@ int sefr_learn(sefr_t *model, const float *features, uint16_t label)
     }
     n = model->n_features;
     for (f = 0; f < n; f++) {
-        if (!isfinite(features[f])) {
+        if (!is_finite(&features[f])) {
             return SEFR_ERR_ARG;
         }
     }
@@ -102,10 +108,13 @@ int sefr_learn(sefr_t *model, const float *features, uint16_t label)
         const float value = features[f];
         sefr_word_t *sum = &sums(model)[base + f];
         sefr_word_t *comp = &lost(model)[base + f];
-        /* Compensated (Kahan) summation, so long sessions do not drift. */
+        /* Compensated (Kahan) summation, so long sessions do not drift. The
+         * volatile steps keep -ffast-math from simplifying the compensation
+         * to zero, which it does otherwise. */
         const float add = value - comp->f;
-        const float total = sum->f + add;
-        comp->f = (total - sum->f) - add;
+        volatile float total = sum->f + add;
+        volatile float grown = total - sum->f;
+        comp->f = grown - add;
         sum->f = total;
         if (value < mins(model)[f].f) {
             mins(model)[f].f = value;

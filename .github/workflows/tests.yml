@@ -40,3 +40,48 @@ jobs:
             echo "sefr.c calls double-precision helpers"
             exit 1
           fi
+
+  # Build RT-Thread's QEMU board with the package and its msh example, the way the
+  # env tool lays packages out, then boot it and type sefr commands into the shell.
+  rt-thread:
+    name: RT-Thread ${{ matrix.rtthread }} on QEMU vexpress-a9
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        rtthread: [v5.3.0, v5.2.2]
+    env:
+      BSP: rt-thread/bsp/qemu-vexpress-a9
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: sefr-c
+      - uses: actions/checkout@v4
+        with:
+          repository: RT-Thread/rt-thread
+          ref: ${{ matrix.rtthread }}
+          path: rt-thread
+      - name: Install SCons, QEMU and the Arm GCC that RT-Thread's own CI uses
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y scons qemu-system-arm dosfstools
+          wget -q https://github.com/RT-Thread/toolchains-ci/releases/download/v1.3/gcc-arm-none-eabi-10-2020-q4-major-x86_64-linux.tar.bz2
+          sudo tar xjf gcc-arm-none-eabi-10-2020-q4-major-x86_64-linux.tar.bz2 -C /opt
+          echo "RTT_EXEC_PATH=/opt/gcc-arm-none-eabi-10-2020-q4-major/bin" >> "$GITHUB_ENV"
+      - name: Add the package to the board
+        run: |
+          mkdir -p "$BSP/packages/sefr-latest"
+          cp -r sefr-c/SConscript sefr-c/include sefr-c/src sefr-c/examples "$BSP/packages/sefr-latest/"
+          cp "$BSP/SConscript" "$BSP/packages/SConscript"
+          python3 sefr-c/tests/rtthread/enable_package.py "$BSP/rtconfig.h"
+      - name: Build with warnings as errors
+        run: scons -j"$(nproc)" --strict -C "$BSP"
+      - name: Check that SEFR is in the firmware
+        run: |
+          /opt/gcc-arm-none-eabi-10-2020-q4-major/bin/arm-none-eabi-nm "$BSP/rtthread.elf" | grep -E " (sefr_train|sefr_cmd)$"
+      - name: Boot it and run the sefr shell commands
+        run: |
+          dd if=/dev/zero of="$BSP/sd.bin" bs=1024 count=65536
+          mkfs.fat "$BSP/sd.bin"
+          python3 sefr-c/tests/rtthread/qemu_shell.py "$BSP/rtthread.bin" "$BSP/sd.bin"

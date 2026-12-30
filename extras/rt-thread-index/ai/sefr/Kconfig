@@ -20,6 +20,9 @@ if PKG_USING_SEFR
             int "Number of features in the msh example"
             range 1 16
             default 3
+            help
+                "sefr learn" takes the class and one value per feature, so this
+                must be at most FINSH_ARG_MAX - 3 (7 with the default of 10).
 
         config SEFR_EXAMPLE_CLASSES
             int "Number of classes in the msh example"

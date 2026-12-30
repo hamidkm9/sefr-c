@@ -55,7 +55,7 @@ A model takes `4 × (3·k·n + 2·n + 2·k² + 4·k)` bytes of RAM for `n` featu
 
 `sefr.c` compiles to about 4 to 5 KB of code with `-Os`: 4.2 KB on an ESP32-S3, 4.6 KB on RISC-V with a hardware FPU, 5.0 KB on a Cortex-M4F. The arithmetic is single precision throughout, so chips with a single-precision FPU never fall back to software doubles.
 
-The sums use compensated (Kahan) addition, which costs one more float per class and feature. Plain float sums drift in long sessions: after two million readings of 0.1, a plain sum gives a mean of 0.0985 and the compensated one 0.1000000. Compilers keep this only without `-ffast-math`, and `sefr.c` warns if it is built with it.
+The sums use compensated (Kahan) addition, which costs one more float per class and feature. Plain float sums drift in long sessions: after two million readings of 0.1, a plain sum gives a mean of 0.0985 and the compensated one 0.1000000. Some boards build with `-ffast-math`, which normally optimises the compensation away and lets the compiler drop NaN checks, so `sefr.c` is written to keep both under it, and the tests run once with the library built that way.
 
 ## RT-Thread
 
@@ -78,7 +78,9 @@ msh />sefr predict 1.2 2 3
 class 0 (scores 0.044 -0.820 -0.243)
 ```
 
-The number of features and classes of the shell model are set in menuconfig. `sefr save` prints the model as hex.
+The number of features and classes of the shell model are set in menuconfig. msh splits a command into at most `FINSH_ARG_MAX` words (10 by default), and `sefr learn` needs three plus one per feature, so the shell model takes up to 7 features unless `FINSH_ARG_MAX` is raised. `sefr save` prints the model as hex.
+
+The CI builds RT-Thread's QEMU board (`qemu-vexpress-a9`, RT-Thread 5.3.0 and 5.2.2) with the package and the shell example, warnings as errors, then boots it in QEMU and checks the answers to the session above (`tests/rtthread/`).
 
 ## Tests
 
