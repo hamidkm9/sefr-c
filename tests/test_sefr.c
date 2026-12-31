@@ -477,7 +477,11 @@ static void test_long_second_pass(void)
     }
     printf("second pass over 6,000,000 rows: weights within %.1e of one pass\n",
            (double)(worst / largest));
-    CHECK(worst <= 1e-4f * largest);
+    /* The solve multiplies rounding differences by the condition number of the
+     * scatter, about 3,000 on Iris, and -ffast-math changes the rounding: with
+     * GCC on x86-64 this went past 1e-4 while 147 rows stayed right. Plain
+     * float sums are 0.33 away. */
+    CHECK(worst <= 1e-3f * largest);
     CHECK(hits(&many, &d) == 147u);
     free_model(&once);
     free_model(&many);

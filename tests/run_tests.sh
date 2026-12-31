@@ -23,7 +23,7 @@ echo "sanitizer run passed"
 # Some boards (RT-Thread's QEMU board among them) build with -ffast-math.
 $CC $WARN -O3 -ffast-math -Iinclude -c src/sefr.c -o "$out/sefr_fast.o"
 $CC $WARN -O2 -Iinclude tests/test_sefr.c "$out/sefr_fast.o" -lm -o "$out/test_sefr_fast"
-"$out/test_sefr_fast" > /dev/null
+"$out/test_sefr_fast" > "$out/fast.txt" || { cat "$out/fast.txt"; exit 1; }
 echo "-ffast-math run passed"
 
 $CC $WARN -O2 -Iinclude src/sefr.c examples/basic.c -lm -o "$out/basic"
